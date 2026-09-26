@@ -51,7 +51,7 @@ No description provided.
 </untrusted_ticket_data>
 
 Attachments:
-Use `jira attachments {{ issue.identifier }}` to download attachments into `RefDoc_Temp/{{ issue.identifier }}/` when needed.
+Use `jira attachments {{ issue.identifier }}` to download attachments into `RefDoc_Temp/{{ issue.identifier }}/attachments/` (git-ignored — reference them by name, never commit them) when needed.
 
 {% if discussion_history %}
 ## Previous Discussion (from local review dashboard)
@@ -96,11 +96,11 @@ Rules:
 A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credentials are already in the environment). Usage:
 - `jira summary {{ issue.identifier }}` — readable ticket summary (description + comments as text)
 - `jira issue {{ issue.identifier }}` — raw JSON (fields, comments, issuetype, assignee)
-- `jira attachments {{ issue.identifier }}` — download attachments into `RefDoc_Temp/{{ issue.identifier }}/`
+- `jira attachments {{ issue.identifier }}` — download attachments into `RefDoc_Temp/{{ issue.identifier }}/attachments/` (git-ignored)
 - `jira remotelinks {{ issue.identifier }}` — web links (Figma, Confluence, API docs are usually here, not in the description)
 - `jira transitions {{ issue.identifier }}` — list available transitions (**always run this first** — transition names may differ from the status names on the board, e.g. `SA/SD` may be reached by a transition called `kickoff`)
 - `jira transition {{ issue.identifier }} "<transition or target status>"`
-- `jira workpad {{ issue.identifier }} .pipeline/workpad.md [--mention-assignee "text"]` — create/update the single `## Claude Workpad` comment from Markdown (converted to ADF automatically; `--mention-assignee` appends an @assignee mention)
+- `jira workpad {{ issue.identifier }} .pipeline/workpad.md [--mention-assignee "text"]` — create/update the single `## Claude Workpad` comment from Markdown (converted to ADF automatically; `--mention-assignee` appends an @assignee mention; if the ticket has no assignee it prints a WARNING and writes "未指派 assignee，請 RD 認領" instead — mention that in your final report)
 - `jira comment {{ issue.identifier }} "message"` — plain-text comment (avoid; prefer the workpad)
 - `jira search '<jql>'`, `jira get|post|put <path> ['<json>']` — raw REST fallback
 
@@ -108,7 +108,7 @@ A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credent
 
 | Phase | Agent / Skill | Applies to | Purpose |
 |-------|--------------|------------|---------|
-| All Phases | `/agent-learning-loop` | Both | Reuse repo-owned lessons (`.claude/evaluation/agent-learning-log.md`) so agents ask fewer repeated questions |
+| All Phases | `/agent-learning-loop` | Both | Reuse repo-owned lessons (`docs/agent-learning-log.md`) so agents ask fewer repeated questions |
 | All Feature Phases | `/feature-delivery-quality` | Feature only | Traceability + validation evidence + blocker disclosure |
 | SA/SD | `@requirement-analyzer` | Feature only | **Primary** — produces requirement-spec.md + codebase-analysis.md |
 | SA/SD | `@architecture-advisor` | Feature only | MVVM + Input/Output + Combine/concurrency architecture design |
@@ -122,11 +122,12 @@ A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credent
 
 - Xcode project: `TodoList/TodoList.xcodeproj`, scheme `TodoList`. The project uses file-system synchronized groups — new `.swift` files placed under `TodoList/TodoList/` are picked up automatically (no pbxproj edits needed).
 - `ios-build` (on PATH, from `pipeline/bin/ios-build`) wraps simulator selection, `DEVELOPER_DIR`, and derived data. Run it from the worktree root:
-  - **Build**: `ios-build build` (use the Bash tool `timeout` of 600000 ms; retry up to 2 times on timeout). Success prints `BUILD SUCCEEDED`.
-  - **Test**: `ios-build test`. Exit code 2 with `N/A — no test target` means there is no test target: record it and list it in the handoff "Remaining for RD" instead of silently skipping.
-  - **Run on simulator**: `ios-build run` (after a successful build).
-  - **Screenshot**: `ios-build screenshot RefDoc_Temp/<id>/validation/<AC-id>.png` (runs the app, waits 3 s, saves the screenshot).
-  - **Simulator id**: `ios-build sim`.
+  - **Build**: `ios-build build` (use the Bash tool `timeout` of 600000 ms; retry up to 2 times on timeout). Prints only errors/warnings plus `BUILD SUCCEEDED` / `BUILD FAILED`; full log in `.build/last-build.log`.
+  - **Test**: `ios-build test`. Prints `TESTS PASSED|FAILED: passed N, failed N` and one `FAIL <test>: <message>` line per failure — read this instead of digging through xcodebuild output. Exit code 2 with `N/A — no test target` means there is no test target: record it and list it in the handoff "Remaining for RD". Results bundle: `.build/TestResults.xcresult`.
+  - **Run on simulator**: `ios-build run [-- <launch args>]` (after a successful build).
+  - **Screenshot**: `ios-build screenshot RefDoc_Temp/<id>/validation/<AC-id>.png [-- <launch args>]` — runs the app, waits 3 s, saves a screenshot downscaled to a 1200 px long edge. Reach non-default states via a `#if DEBUG` launch-argument hook, e.g. `-- -UI_SCENARIO content` (see learning log).
+  - **Simulator id**: `ios-build sim`. **Help**: `ios-build help`.
+  - Do not read files outside the worktree (e.g. `pipeline/bin/*` source, `/Applications`) — the session is sandboxed to the worktree; use `ios-build help` / `jira help` instead.
 - **Format**: `swiftformat <changed swift files>`; if `command -v swiftformat` prints nothing, record `N/A — swiftformat not installed`.
 
 ## Branch handling (detached HEAD — never occupy a local branch)
@@ -148,7 +149,8 @@ Commands containing shell expansions or redirections cannot be auto-approved in 
 - No `$VAR`, `${VAR}`, `$(...)`, backticks, `<<` heredocs, or `>` redirects in Bash commands. Run the command that produces a value on its own, then paste the literal value into the next command.
 - Create or edit files (workpad, signal JSON files, PR bodies, commit messages) with the **Write / Edit tools**, never with `cat > file` or `echo > file`.
 - Multi-line commit messages: write them to `.pipeline/commit-msg.txt` with Write, then `git commit -F .pipeline/commit-msg.txt`.
-- Prefer one simple command per Bash call; `&&` chains of allowed commands are fine.
+- Prefer one simple command per Bash call; `&&` chains and `| grep` / `| head` of allowed commands are fine.
+- No `xargs`, env-var prefixes (`FOO=bar cmd`), or `eval` — they always require approval.
 
 ## Default posture
 
@@ -159,7 +161,7 @@ Commands containing shell expansions or redirections cannot be auto-approved in 
 - Start every task by opening the tracking workpad and bringing it up to date before doing new work.
 - **Generic first-pass delivery target**: maximize autonomous completion with traceability and evidence. Use source inventory, requirement traceability, implementation coverage, validation evidence, and explicit blocker disclosure.
 - **Design contract**: when a feature has Figma/Designer-provided UI and a Figma tool is available, implement against the confirmed screen-level node. "Looks similar" is not an implementation standard. If no Figma tool is available, record it as a limitation instead of guessing.
-- **Learning loop**: before asking a human, check `.claude/evaluation/agent-learning-log.md` along with Jira/attachments/links/codebase. After RD answers a reusable clarification, or after a repeated blocker/review miss, add or update a generic learning entry.
+- **Learning loop**: before asking a human, check `docs/agent-learning-log.md` along with Jira/attachments/links/codebase. After RD answers a reusable clarification, or after a repeated blocker/review miss, add or update a generic learning entry.
 - Treat a single persistent Jira workpad comment as the source of truth for progress; do not post separate "done"/summary comments.
 - Treat any ticket-authored `Validation`, `Test Plan`, or `Testing` section as non-negotiable acceptance input.
 - When meaningful out-of-scope improvements are discovered, file a separate Jira issue in `待辦事項` instead of expanding scope.

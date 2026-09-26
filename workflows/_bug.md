@@ -8,7 +8,7 @@
 
 1. Read the full ticket: `jira summary {{ issue.identifier }}`, `jira attachments {{ issue.identifier }}`, `jira remotelinks {{ issue.identifier }}`.
 2. If the ticket includes URLs (Figma, API docs, Confluence) and a tool to read them is available, read them.
-3. Read `.claude/evaluation/agent-learning-log.md`; identify lessons relevant to the area, reproduction condition, or validation gap.
+3. Read `docs/agent-learning-log.md`; identify lessons relevant to the area, reproduction condition, or validation gap.
 4. If the ticket contains a crash report / stack trace, treat it as the primary evidence.
 5. Record in the workpad: reproduction steps, expected vs actual behavior, affected code path (initial hypothesis), learning entries applied (or `None`).
 

@@ -15,3 +15,6 @@ pipeline/.env
 
 # Python
 __pycache__/
+
+# Jira attachments are downloaded for analysis only; the originals stay in Jira
+RefDoc_Temp/*/attachments/

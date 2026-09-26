@@ -13,7 +13,7 @@ Commands:
   jira transitions <KEY>                list available transitions
   jira transition <KEY> "<name>"        run transition (matches transition name OR target status)
   jira comment <KEY> "message"          add a plain-text comment
-  jira attachments <KEY> [dest_dir]     download attachments (default RefDoc_Temp/<KEY>/)
+  jira attachments <KEY> [dest_dir]     download attachments (default RefDoc_Temp/<KEY>/attachments/, git-ignored)
   jira remotelinks <KEY>                list web links (Figma, Confluence, ...)
   jira workpad <KEY> <file.md> [--mention-assignee "text"]
                                         create/update the single "## Claude Workpad" comment from Markdown
@@ -315,7 +315,7 @@ def cmd_comment(key, message):
 
 def cmd_attachments(key, dest=None):
     f = get_issue(key).get("fields", {})
-    dest = Path(dest or f"RefDoc_Temp/{key}")
+    dest = Path(dest or f"RefDoc_Temp/{key}/attachments")
     dest.mkdir(parents=True, exist_ok=True)
     for a in f.get("attachment", []):
         path = dest / a["filename"]
@@ -339,7 +339,11 @@ def cmd_workpad(key, md_file, mention_text=None):
     mention_id = None
     if mention_text is not None:
         mention_id = (issue["fields"].get("assignee") or {}).get("accountId")
-        md = md.rstrip() + ("\n\n@@ASSIGNEE@@ " if mention_id else "\n\n") + mention_text + "\n"
+        if mention_id:
+            md = md.rstrip() + "\n\n@@ASSIGNEE@@ " + mention_text + "\n"
+        else:
+            print(f"jira: WARNING {key} has no assignee — nobody was mentioned", file=sys.stderr)
+            md = md.rstrip() + "\n\n**未指派 assignee，請 RD 認領。** " + mention_text + "\n"
     body = {"body": markdown_to_adf(md, mention_id)}
     existing = None
     for c in issue["fields"].get("comment", {}).get("comments", []):

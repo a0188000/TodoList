@@ -58,6 +58,7 @@ CONFIG = load_config()
 LOCK = threading.RLock()
 TICKETS = {}      # key -> ticket dict (persisted)
 PROCS = {}        # key -> {"proc": Popen, "run_id": str, "last_output": float, "stop": bool}
+LAST_TEXT = {}    # run_id -> last assistant text (to avoid logging the final summary twice)
 POLL = {"enabled": CONFIG["polling"].get("enabled", True), "last_poll": 0.0}
 
 
@@ -335,6 +336,7 @@ def handle_stream_line(key, run_id, line):
     elif typ == "assistant":
         for block in ev.get("message", {}).get("content", []):
             if block.get("type") == "text" and block.get("text", "").strip():
+                LAST_TEXT[run_id] = block["text"].strip()
                 log_line(key, run_id, "💬 " + block["text"].strip())
             elif block.get("type") == "tool_use":
                 log_line(key, run_id, f"🔧 {block.get('name')}: {summarize_tool_input(block.get('name'), block.get('input'))}")
@@ -349,7 +351,7 @@ def handle_stream_line(key, run_id, line):
                 log_line(key, run_id, prefix + text[:300])
     elif typ == "result":
         log_line(key, run_id, f"🏁 {ev.get('subtype')} turns={ev.get('num_turns')} cost=${ev.get('total_cost_usd', 0):.2f}")
-        if ev.get("result"):
+        if ev.get("result") and str(ev["result"]).strip() != LAST_TEXT.pop(run_id, None):
             log_line(key, run_id, "📋 " + str(ev["result"]).strip())
 
 

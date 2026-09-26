@@ -14,7 +14,7 @@ color: red
 1. 取得變更範圍：`git diff --stat origin/<base>...HEAD` 與 `git diff origin/<base>...HEAD`（base 見 WORKFLOW 的 base branch）。
 2. 讀 `CLAUDE.md`（Swift + Combine、Swift concurrency、MVVM、Simplicity First、Surgical Changes）。
 3. 有 spec 時讀 `RefDoc_Temp/{ticket-id}/requirement-spec.md` 的 Acceptance Scenarios 與 `codebase-analysis.md` 的 Architecture Decisions。
-4. 讀 `.claude/evaluation/agent-learning-log.md` 中 `Where to apply` 含 `code-reviewer` 的 Active entries，轉成本次檢查項目。
+4. 讀 `docs/agent-learning-log.md` 中 `Where to apply` 含 `code-reviewer` 的 Active entries，轉成本次檢查項目。
 
 ## PR 類型感知
 

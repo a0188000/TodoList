@@ -47,14 +47,25 @@ claude -p（stream-json）──寫出訊號檔──▶ <worktree>/.pipeline/
 
 ## 啟動
 
+Server 從專用的 **develop worktree** 啟動，流程檔（`WORKFLOW.md`、`workflows/`、`.claude/`）永遠是 develop 版本，不受主目錄目前 checkout 的 branch 影響：
+
 ```bash
+# 第一次：建立 develop worktree，並放入 .env
+git worktree add ~/Desktop/TodoList-pipeline develop
+cp ~/Desktop/TodoList/.env ~/Desktop/TodoList-pipeline/.env
+
+cd ~/Desktop/TodoList-pipeline && git pull --ff-only
 python3 pipeline/server.py
 # 開啟 http://127.0.0.1:4000
 ```
 
+- 主目錄 `~/Desktop/TodoList` 可以自由 checkout 任何 branch（例如接手 `feature/SID-x`）。
+- 修改流程檔請在 `TodoList-pipeline` 裡 commit 並 push，agent 的 worktree 從 `origin/develop` 建立。
+- `pipeline/state/`（tickets、log、封存）與 `.env` 都在這個 worktree，已 git-ignore。
+
 - 貼 Jira 連結（或 key）→ 加入。狀態在 `active_states` 內就會派發。
 - **即時 Log**：agent 的文字、工具呼叫與結果。
-- **Review**：spec 渲染後每個標題旁有「💬 留言」，加上整體意見 → Approve / Request changes / Reject。草稿存在瀏覽器，送出前不會遺失。
+- **Review**：spec 渲染後每個標題旁有「💬 留言」，加上整體意見 → Approve / Request changes / Reject。草稿存在瀏覽器，送出前不會遺失。頁面會列出 spec 中尚未在留言回覆的 `OQ-xx`；回覆時在留言寫上 OQ 編號即可，沒回覆的 OQ 在 Approve 時會提醒將採用預設方案。
 - **Git**：worktree 的 branch、commits、diff stat。**Prompt**：下次派發的完整 prompt。
 - 自動輪詢：Jira 狀態變更（例如 RD 把 ticket 移到 `Code Review`、`Rework`）時自動重新派發。
 
