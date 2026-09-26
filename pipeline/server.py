@@ -211,6 +211,9 @@ def build_prompt(t):
     issue["state"] = t.get("jira_status", "")
     issue["is_bug"] = is_bug
     issue["branch"] = f"{'fix' if is_bug else 'feature'}/{t['key']}"
+    # PR title per .claude/commands/create-pr.md: [<number zero-padded to 3>]<Jira summary>
+    number = t["key"].rsplit("-", 1)[-1]
+    issue["pr_title"] = f"[{number.zfill(3)}]{issue.get('title', '')}"
     ctx = {
         "issue": issue,
         "attempt": t.get("attempt") or 0,

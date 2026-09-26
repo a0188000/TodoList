@@ -43,24 +43,26 @@ claude -p（stream-json）──寫出訊號檔──▶ <worktree>/.pipeline/
    gh repo create <name> --private --source . --push     # 或 git remote add origin ... && git push -u origin develop
    ```
    `.claude/`、`WORKFLOW.md`、`workflows/` 必須 commit，worktree 內的 agent 才看得到 agents/skills。
-3. **gh 登入**：`gh auth status`（bug 流程會開 PR）。
+3. **gh 登入**：`gh auth status`（feature 流程會開 Draft PR、bug 流程會開 PR；格式同 `/create-pr` 與 `.github/PULL_REQUEST_TEMPLATE.md`）。
 
 ## 啟動
 
 Server 從專用的 **develop worktree** 啟動，流程檔（`WORKFLOW.md`、`workflows/`、`.claude/`）永遠是 develop 版本，不受主目錄目前 checkout 的 branch 影響：
 
 ```bash
-# 第一次：建立 develop worktree，並放入 .env
-git worktree add ~/Desktop/TodoList-pipeline develop
+# 第一次：建立指向 origin/develop 的 detached worktree（不佔用 develop branch），並放入 .env
+git fetch origin
+git worktree add --detach ~/Desktop/TodoList-pipeline origin/develop
 cp ~/Desktop/TodoList/.env ~/Desktop/TodoList-pipeline/.env
 
-cd ~/Desktop/TodoList-pipeline && git pull --ff-only
+# 之後更新到最新的 develop
+cd ~/Desktop/TodoList-pipeline && git fetch && git checkout --detach origin/develop
 python3 pipeline/server.py
 # 開啟 http://127.0.0.1:4000
 ```
 
 - 主目錄 `~/Desktop/TodoList` 可以自由 checkout 任何 branch（例如接手 `feature/SID-x`）。
-- 修改流程檔請在 `TodoList-pipeline` 裡 commit 並 push，agent 的 worktree 從 `origin/develop` 建立。
+- 修改流程檔請在**主目錄的 develop** 上 commit 並 push，再到 `TodoList-pipeline` 更新（上面的指令）；agent 的 worktree 也從 `origin/develop` 建立。
 - `pipeline/state/`（tickets、log、封存）與 `.env` 都在這個 worktree，已 git-ignore。
 
 - 貼 Jira 連結（或 key）→ 加入。狀態在 `active_states` 內就會派發。

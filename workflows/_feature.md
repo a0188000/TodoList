@@ -228,11 +228,13 @@ Conventional format `<type>: <short description>` (`feat`, `fix`, `refactor`, `c
    - **For AI Agent**: commit consistency (CODE_SHA), basic info, key architecture decisions, key code path (entry point → ViewModel → Service), change list (`git diff --name-only origin/{{ base_branch }}...<CODE_SHA>` grouped added/modified/deleted), validation evidence per scenario, ledger summary, AI Delivery Assessment (per `/feature-delivery-quality`), Learning Loop, context for each unfinished item.
 4. Commit: `git add RefDoc_Temp/{{ issue.identifier }}_handoff.md RefDoc_Temp/{{ issue.identifier }} && git commit -m "docs: add handoff document for {{ issue.identifier }}"`.
 5. **Push**: `git push origin HEAD:refs/heads/feature/{{ issue.identifier }}`. If rejected (non-fast-forward): run the pull protocol, re-run the Compilation Gate, push again (`--force-with-lease` only if history was intentionally rewritten). If push fails for auth, record the blocker, write `.pipeline/blocked.json`, stop.
-6. **Update workpad** phase to `Handoff to RD` and add:
+6. **Open a Draft PR** — follow **Step 2.10** below. Note the PR number and URL.
+7. **Update workpad** phase to `Handoff to RD` and add:
 
 ```md
 ### Handoff Summary
 - **Branch**: feature/{{ issue.identifier }}
+- **PR**: #<number> <url> (Draft)
 - **Spec**: RefDoc_Temp/{{ issue.identifier }}/requirement-spec.md + codebase-analysis.md
 - **Handoff doc**: RefDoc_Temp/{{ issue.identifier }}_handoff.md (committed to branch)
 - **Code commit**: `<sha>` — <message>
@@ -257,16 +259,42 @@ Conventional format `<type>: <short description>` (`feat`, `fix`, `refactor`, `c
 - **Notes**: [caveats, assumptions]
 ```
 
-7. **Sync and tag the assignee** (appends a mention, keeps existing content):
+8. **Sync and tag the assignee** (appends a mention, keeps existing content):
    ```bash
-   jira workpad {{ issue.identifier }} .pipeline/workpad.md --mention-assignee "Branch 已就緒，請接手。"
+   jira workpad {{ issue.identifier }} .pipeline/workpad.md --mention-assignee "Draft PR 已建立，請接手：<PR url>"
    ```
-8. **Signal handoff**:
+9. **Signal handoff**:
    Use the **Write** tool to create `.pipeline/handoff.json` with:
    ```json
-   {"phase": "Handoff to RD", "branch": "feature/{{ issue.identifier }}", "summary": "<one line>", "pr_url": null}
+   {"phase": "Handoff to RD", "branch": "feature/{{ issue.identifier }}", "summary": "<one line>", "pr_url": "<PR url>"}
    ```
-9. **Shut down.** RD creates the PR and manages Jira status.
+10. **Shut down.** RD continues on the branch, marks the PR ready for review, and manages Jira status.
+
+### 2.10 Open the Draft PR
+
+> Non-interactive version of `.claude/commands/create-pr.md` (that command asks the user questions; in the pipeline everything below is derived automatically). Keep its formatting rules.
+
+1. **Duplicate check**: `gh pr list --head feature/{{ issue.identifier }} --state all --json number,state,url,isDraft`.
+   - An **OPEN** PR exists → do not create another. Update its body with the file from step 3 via `gh pr edit <number> --body-file .pipeline/pr-body.md`, and use its URL.
+   - Only CLOSED / MERGED PRs, or none → create a new one (step 4).
+2. **Collect content** (all prose in Chinese; proper nouns, technical terms and code stay as-is):
+   - **Links**: `[Jira]({{ issue.url }})`; Figma URLs from the ticket description / `jira remotelinks` → `[Figma](<url>)`; the approved spec on GitHub → `[SA/SD](<repo url>/blob/feature/{{ issue.identifier }}/RefDoc_Temp/{{ issue.identifier }}/requirement-spec.md)` (repo url from `gh repo view --json url --jq .url`); a PRD link only if one is a URL (never link or attach downloaded attachments); any other ticket links one per line as-is.
+   - **Direction/Purpose of Changes**: the goal of the feature, from the spec's Project Context.
+   - **Implementation Plan Description**: key implementation and architecture decisions, from `codebase-analysis.md` and `git diff --stat origin/{{ base_branch }}...HEAD`.
+   - **How To Test or Video**: concrete test steps from the handoff doc ("怎麼測"), plus `ios-build test` result and the validation screenshot folder.
+   - **Checklist** from `git diff --name-only origin/{{ base_branch }}...HEAD`:
+     - API: any file whose path contains `Service`, `API`, `Networking`, or `DTO` → `[x]`
+     - Document: any `.md` file changed → `[x]`
+     - Tests: any file whose path contains `Tests`, `Spec`, or `Mock` → `[x]`
+     - otherwise `[ ]` (note the template's `- []` must become `- [x]` or `- [ ]`)
+3. **Write the body** with the Write tool to `.pipeline/pr-body.md`: read `.github/PULL_REQUEST_TEMPLATE.md` and use it as the exact skeleton — same headings, same order, same checklist wording — replacing only the placeholder `-` lines with the content from step 2. Do not add or rename sections.
+4. **Create** (single command; the title is precomputed — do not change it):
+   ```bash
+   gh pr create --draft --base {{ base_branch }} --head feature/{{ issue.identifier }} --title "{{ issue.pr_title }}" --body-file .pipeline/pr-body.md --label ai-pipeline
+   ```
+   - Manual mode: drop `--label ai-pipeline`. Pipeline mode: if the label is missing, run `gh label create ai-pipeline --color 5319E7 --force` first.
+   - If `gh` fails for auth / permissions: record it in the workpad, set `pr_url` to null in `handoff.json`, and say so in the final report (the branch is already pushed; RD can run `/create-pr`). Do not write `blocked.json` for this.
+5. Run `gh pr view feature/{{ issue.identifier }} --json number,url,isDraft,title` and verify: `isDraft` is true and the title equals `{{ issue.pr_title }}`. Record the PR in the ledger `Handoff Gate` row (the handoff doc is already pushed — do not amend it just for the PR link; the workpad and PR carry it).
 
 #### Pull protocol (sync with {{ base_branch }})
 

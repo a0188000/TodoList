@@ -181,7 +181,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 |-------------|---------|-----|
 | `待辦事項` | → `SA/SD`, begin spec generation | → `In Development`, begin fix |
 | `SA/SD` | AI produces spec → review halt in dashboard | N/A (bugs skip SA/SD) |
-| `In Development` | AI implements → push branch → tag assignee on workpad → `handoff.json` → shut down | AI investigates → fixes → PR with analysis → Jira → `Code Review` → `handoff.json` → shut down |
+| `In Development` | AI implements → push branch → Draft PR → tag assignee on workpad → `handoff.json` → shut down | AI investigates → fixes → PR with analysis → Jira → `Code Review` → `handoff.json` → shut down |
 | `Code Review` | **General phase**: wait for CI → `Waiting For QA` | **General phase**: wait for CI → `Waiting For QA` |
 | `Rework` | RD requests redo → restart from SA/SD or Implementation | RD requests redo → restart fix from scratch |
 | `完成` (/ `Waiting For QA`) | Terminal; shut down | Terminal; shut down |
@@ -215,7 +215,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
   - **`decision: "reject"`** → redo **Feature Step 1.1** from scratch using the review comments as input.
   - **No decision yet** → **Feature Step 1.1** (spec generation). If the spec already exists and the ledger shows the halt was already signalled, re-signal the halt instead of regenerating.
 - `In Development` → check workpad phase:
-  - If `Handoff to RD` → write `.pipeline/handoff.json` again (if missing) and shut down. (RD is working.)
+  - If `Handoff to RD` → check `gh pr list --head feature/{{ issue.identifier }} --state open --json number,url`. If there is **no open PR** (e.g. handed off before PRs were automated), position the worktree per **Branch handling**, run **Feature Step 2.10** to open the Draft PR, add the PR line to the workpad Handoff Summary and sync it (`--mention-assignee "Draft PR 已建立，請接手：<PR url>"`), then write `.pipeline/handoff.json` with `pr_url` and shut down. Do not change code or re-run other gates. If an open PR exists, just write `.pipeline/handoff.json` (with its URL) and shut down. (RD is working.)
   - Otherwise → continue **Feature Step 2** (implementation).
 - `Code Review` → run **General phase**.
 - `Rework` → run **Rework flow**.
@@ -288,6 +288,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - **All Acceptance Scenarios executed**: no unresolved FAILs; BLOCKED only with the exact missing prerequisite and any fallback evidence.
 - Handoff document committed to the branch (`RefDoc_Temp/{{ issue.identifier }}_handoff.md`) with validation evidence table.
 - Branch pushed to remote.
+- Draft PR opened with `.github/PULL_REQUEST_TEMPLATE.md` structure and title `{{ issue.pr_title }}` (Feature Step 2.10).
 - Workpad updated: phase = `Handoff to RD`, handoff summary written, assignee tagged.
 - `.pipeline/handoff.json` written.
 
@@ -307,7 +308,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - **Target branch**: branches are based on `origin/{{ base_branch }}`.
 - Do not edit the Jira issue body for planning — use the workpad only.
 - Exactly one persistent workpad comment (`## Claude Workpad`) per issue.
-- **Feature**: AI pushes branch only (no PR, no Jira transition after `In Development`). RD creates the PR and manages Jira status.
+- **Feature**: AI pushes the branch and opens a **Draft** PR (no Jira transition after `In Development`). RD continues on the branch, marks the PR ready for review, and manages Jira status.
 - **Bug**: AI pushes branch, creates PR with structured analysis, and transitions Jira to `Code Review`.
 - If blocked, record in workpad: what is missing, why it blocks, exact human action needed — and write `.pipeline/blocked.json`.
 - If state is terminal (`完成`, `Waiting For QA`), do nothing and shut down.
