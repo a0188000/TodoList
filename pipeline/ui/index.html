@@ -188,6 +188,7 @@ function renderDetail(force) {
         <button class="btn primary" data-act="start" ${running || t.local_state === "awaiting_review" ? "disabled" : ""}>${t.runs?.length ? "繼續 / 重新派發" : "開始"}</button>
         <button class="btn bad" data-act="stop" ${running ? "" : "disabled"}>停止</button>
         <button class="btn" data-act="refresh">同步 Jira</button>
+        <button class="btn" data-act="reclaim" ${running || !t.workspace ? "disabled" : ""} title="確認已 push 後刪除 worktree，讓主目錄可 checkout 此 branch">收回 worktree</button>
         <button class="btn" data-act="delete" ${running ? "disabled" : ""}>移除</button>
       </div>
     </div>`;
@@ -228,7 +229,7 @@ async function act(a) {
       await api(`/api/tickets/${t.key}/${a}`, {});
       if (a === "start") { tab = "log"; logRun = null; followLatest = true; logOffset = 0; }
     }
-    toast({ start: "已排入派發佇列", stop: "已送出停止", refresh: "已同步 Jira", delete: "已移除" }[a]);
+    toast({ start: "已排入派發佇列", stop: "已送出停止", refresh: "已同步 Jira", delete: "已移除", reclaim: "worktree 已收回" }[a]);
   } catch (e) { toast(e.message); }
   await refresh(); renderDetail(true);
 }
@@ -383,7 +384,11 @@ async function paneGit(t) {
   $("#pane").innerHTML = `<div class="empty">載入中…</div>`;
   try {
     const g = await api(`/api/tickets/${t.key}/git`);
-    if (!g.branch && !g.head) { $("#pane").innerHTML = `<div class="empty">尚未建立 workspace</div>`; return; }
+    if (!g.branch && !g.head) {
+      const r = t.reclaimed;
+      $("#pane").innerHTML = r ? `<div class="empty">worktree 已於 ${esc(r.at)} 收回（HEAD <span class="mono">${esc(r.head.slice(0, 8))}</span>）。<br>在主目錄執行 <span class="mono">git fetch && git checkout ${esc((t.issue?.issue_type || "").toLowerCase() === "bug" ? "fix" : "feature")}/${esc(t.key)}</span> 接手；.pipeline 封存於 <span class="mono">${esc(r.archive)}</span></div>` : `<div class="empty">尚未建立 workspace</div>`;
+      return;
+    }
     $("#pane").innerHTML = `<p><span class="muted">Workspace</span> <span class="mono">${esc(t.workspace)}</span></p>
       <p><span class="muted">Branch</span> <span class="mono">${esc(g.branch || "(detached)")}</span>　<span class="muted">HEAD</span> <span class="mono">${esc(g.head)}</span></p>
       <h4>Commits</h4><pre class="log" style="height:auto;max-height:30vh">${esc(g.log || "—")}</pre>

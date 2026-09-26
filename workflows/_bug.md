@@ -55,7 +55,9 @@
 
 ```bash
 git fetch origin
-git checkout -b fix/{{ issue.identifier }} origin/{{ base_branch }}   # or check out the existing fix branch
+git ls-remote --heads origin fix/{{ issue.identifier }}
+# non-empty → git checkout --detach origin/fix/{{ issue.identifier }}
+# empty     → git checkout --detach origin/{{ base_branch }}
 ```
 
 Record HEAD sha in workpad Notes.
@@ -97,7 +99,7 @@ Run the **Format** command on changed Swift files (or record N/A).
 #### 4.1 Commit & Push
 
 1. Commit: `fix: <description> ({{ issue.identifier }})` — imperative, lowercase after type, no trailing period, ≤ 72 chars. Exclude `.pipeline/`, `.build/`, temp files, credentials.
-2. `git push -u origin fix/{{ issue.identifier }}`
+2. `git push origin HEAD:refs/heads/fix/{{ issue.identifier }}`
 3. If rejected (non-fast-forward): `git fetch origin && git -c merge.conflictstyle=zdiff3 merge origin/{{ base_branch }}`, re-run the Compilation Gate, push again. If push fails for auth, write `.pipeline/blocked.json` and stop.
 
 #### 4.2 Create PR
@@ -158,7 +160,7 @@ Run the **Format** command on changed Swift files (or record N/A).
 2. Create the PR (single command, no shell expansions):
 
 ```bash
-gh pr create --base {{ base_branch }} --label ai-pipeline --title "[{{ issue.identifier }}][iOS] {{ issue.title }}" --body-file .pipeline/pr-body.md
+gh pr create --base {{ base_branch }} --head fix/{{ issue.identifier }} --label ai-pipeline --title "[{{ issue.identifier }}][iOS] {{ issue.title }}" --body-file .pipeline/pr-body.md
 ```
 
 #### 4.3 Transition Jira to Code Review

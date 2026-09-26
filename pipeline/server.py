@@ -256,6 +256,60 @@ def remove_workspace(key):
                        env=hook_env(ws), capture_output=True, text=True)
         if ws.exists():
             shutil.rmtree(ws, ignore_errors=True)
+        subprocess.run(["git", "worktree", "prune"], cwd=REPO_ROOT, capture_output=True)
+
+
+def reclaim_workspace(key):
+    """Remove a ticket's worktree once its work is safely on the remote, so RD can
+    check out the ticket branch in the main repo. Keeps the worktree (and says why)
+    if anything would be lost. .pipeline/ is archived to pipeline/state/archive/."""
+    with LOCK:
+        t = TICKETS[key]
+        ws = Path(t.get("workspace") or "")
+        if key in PROCS:
+            return False, "agent 執行中，不收回 worktree"
+    if not t.get("workspace") or not ws.exists():
+        with LOCK:
+            t["workspace"] = None
+            save()
+        return True, "沒有 worktree"
+
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=ws, capture_output=True, text=True)
+
+    if git("status", "--porcelain").stdout.strip():
+        return False, "worktree 有未提交的變更，已保留"
+    git("fetch", CONFIG["repo"]["remote"], "--quiet")
+    head = git("rev-parse", "HEAD").stdout.strip()
+    if not git("branch", "-r", "--contains", head).stdout.strip():
+        return False, f"HEAD {head[:8]} 尚未 push 到 remote，已保留 worktree"
+
+    archive = STATE_DIR / "archive" / key / datetime.now().strftime("%Y%m%d-%H%M%S")
+    if (ws / SIGNAL_DIR).exists():
+        shutil.copytree(ws / SIGNAL_DIR, archive / SIGNAL_DIR)
+    with LOCK:
+        remove_workspace(key)
+        t["workspace"] = None
+        t["reclaimed"] = {"at": now_iso(), "head": head, "archive": str(archive)}
+        save()
+    return True, f"worktree 已收回（HEAD {head[:8]}，.pipeline 已封存）"
+
+
+def maybe_reclaim(key):
+    if not CONFIG["workspace"].get("reclaim_on_handoff", True):
+        return
+    t = TICKETS.get(key)
+    if not t or t.get("local_state") not in ("handed_off", "done"):
+        return
+    # A handed-off ticket sitting in a recheck state (e.g. Code Review) will be re-dispatched soon.
+    if t["local_state"] == "handed_off" and norm(t.get("jira_status")) in {norm(s) for s in CONFIG["tracker"]["recheck_states"]}:
+        return
+    ok, msg = reclaim_workspace(key)
+    with LOCK:
+        t["note"] = f"{t.get('note') or ''}｜{msg}".lstrip("｜")
+        save()
+    if t.get("runs"):
+        log_line(key, t["runs"][-1]["id"], ("♻️ " if ok else "⚠️ ") + msg)
 
 
 # ---------------------------------------------------------------- agent runs
@@ -428,6 +482,7 @@ def finish_run(key, run_id, code):
         run["outcome"] = t["local_state"]
         save()
     log_line(key, run_id, f"⏹ exit={code} → {TICKETS[key]['local_state']}: {TICKETS[key].get('note') or ''}")
+    maybe_reclaim(key)
 
 
 def stop_run(key):
@@ -468,12 +523,14 @@ def tick():
             keys = [k for k, t in TICKETS.items() if t.get("local_state") not in ("done", "running")]
         for key in keys:
             refresh_ticket(key)
+        finished = []
         with LOCK:
             for key in keys:
                 t = TICKETS[key]
                 status = t.get("jira_status")
                 if is_terminal(status):
                     t["local_state"], t["note"] = "done", f"Jira 狀態 {status}"
+                    finished.append(key)
                 elif t.get("local_state") in ("idle", "handed_off", "blocked") and status != t.get("last_dispatch_status") and is_active(status):
                     t["local_state"], t["attempt"] = "queued", 0
                     t["note"] = f"偵測到 Jira 狀態變更為 {status}"
@@ -482,6 +539,8 @@ def tick():
                       > CONFIG["tracker"]["recheck_interval_ms"] / 1000):
                     t["local_state"], t["note"] = "queued", f"{status} 定期重新檢查"
             save()
+        for key in finished:
+            maybe_reclaim(key)
 
     with LOCK:
         capacity = CONFIG["agent"]["max_concurrent_agents"] - len(PROCS)
@@ -708,6 +767,14 @@ class Handler(BaseHTTPRequestHandler):
             if action == "refresh":
                 refresh_ticket(key)
                 return self.send_json(TICKETS[key])
+            if action == "reclaim":
+                ok, msg = reclaim_workspace(key)
+                if not ok:
+                    return self.error(msg, 409)
+                with LOCK:
+                    t["note"] = msg
+                    save()
+                return self.send_json(t)
             if action == "review":
                 try:
                     submit_review(key, body)

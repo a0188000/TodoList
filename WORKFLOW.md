@@ -129,6 +129,18 @@ A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credent
   - **Simulator id**: `ios-build sim`.
 - **Format**: `swiftformat <changed swift files>`; if `command -v swiftformat` prints nothing, record `N/A — swiftformat not installed`.
 
+## Branch handling (detached HEAD — never occupy a local branch)
+
+RD takes over the ticket branch in their own checkout, and git refuses to check out one branch in two worktrees. So the agent **never creates or checks out a named local branch**. It works on a detached HEAD and pushes explicitly to the ticket branch `{{ issue.branch }}`:
+
+- **Start / resume**: `git fetch origin`, then `git ls-remote --heads origin {{ issue.branch }}`.
+  - Output is non-empty → `git checkout --detach origin/{{ issue.branch }}` (continue from the pushed branch; RD's pushed changes are included).
+  - Output is empty → `git checkout --detach origin/{{ base_branch }}` (fresh start).
+  - If the worktree already has local commits for this ticket (e.g. resuming in the same run), keep them — only re-checkout when starting a new session.
+- **Push**: `git push origin HEAD:refs/heads/{{ issue.branch }}`. Never `git push -u`, never `git checkout -b`.
+- **PR commands** always name the branch explicitly: `gh pr list --head {{ issue.branch }}`, `gh pr create --head {{ issue.branch }} ...`.
+- Only pushed commits are visible to the next session — the orchestrator removes this worktree after handoff.
+
 ## Shell command rules (unattended sessions)
 
 Commands containing shell expansions or redirections cannot be auto-approved in unattended mode and will be rejected. Therefore:
@@ -214,7 +226,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - `Rework` → run **Rework flow**.
 - `完成` / `Waiting For QA` → do nothing; shut down.
 
-7. Check whether a PR already exists for the current branch. If it is `CLOSED` or `MERGED`, create a fresh branch from `origin/{{ base_branch }}` and restart.
+7. Check whether a PR already exists: `gh pr list --head {{ issue.branch }} --state all --json number,state,url`. If it is `CLOSED` or `MERGED`, start fresh from `origin/{{ base_branch }}` (detached) and restart.
 
 ---
 
@@ -236,11 +248,12 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 2. Identify what went wrong — read RD's feedback carefully.
 3. Update the workpad with a `### Rework Reason` section.
 4. **Close the existing PR** (if any): `gh pr close <pr-number>`.
-5. **Create a fresh branch** from `origin/{{ base_branch }}` — prefix MUST match the issue type (`fix/` for Bug, `feature/` otherwise):
+5. **Start fresh** from `origin/{{ base_branch }}` on a detached HEAD; the rework branch is `{{ issue.branch }}-rework` (prefix already matches the issue type):
    ```bash
    git fetch origin
-   git checkout -b {{ issue.branch }}-rework origin/{{ base_branch }}
+   git checkout --detach origin/{{ base_branch }}
    ```
+   For the rest of this rework cycle, push with `git push origin HEAD:refs/heads/{{ issue.branch }}-rework` and use that branch name in PR commands.
 6. **Reset the workpad phase**:
    - Feature, spec was wrong → phase `SA/SD`, re-run spec generation with corrections.
    - Feature, spec fine but implementation wrong → phase `In Development`, re-run implementation.
@@ -254,7 +267,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 
 > Runs for **both Feature and Bug** when the ticket is in `Code Review`. The PR exists and CI may be running.
 
-1. Find the PR: run `git branch --show-current`, then `gh pr list --head <that branch> --json number,state,url`.
+1. Find the PR: `gh pr list --head {{ issue.branch }} --json number,state,url` (or `{{ issue.branch }}-rework` after a rework). To fix CI failures, `git fetch origin && git checkout --detach origin/<that branch>`, then push with `git push origin HEAD:refs/heads/<that branch>`.
 2. If no open PR exists, record it in the workpad and shut down (RD may not have created it yet).
 3. Check CI: `gh pr checks <pr-number>`.
    - **Green** (or the repo has no CI checks — record `N/A — no CI configured`): `jira transition {{ issue.identifier }} "Waiting For QA"`, add PR link + final status + delivery summary to the workpad, shut down.
