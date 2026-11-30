@@ -43,18 +43,31 @@ claude -p（stream-json）──寫出訊號檔──▶ <worktree>/.pipeline/
    gh repo create <name> --private --source . --push     # 或 git remote add origin ... && git push -u origin develop
    ```
    `.claude/`、`WORKFLOW.md`、`workflows/` 必須 commit，worktree 內的 agent 才看得到 agents/skills。
-3. **gh 登入**：`gh auth status`（bug 流程會開 PR）。
+3. **gh 登入**：`gh auth status`（feature 流程會開 Draft PR、bug 流程會開 PR；格式同 `/create-pr` 與 `.github/PULL_REQUEST_TEMPLATE.md`）。
 
 ## 啟動
 
+Server 從專用的 **develop worktree** 啟動，流程檔（`WORKFLOW.md`、`workflows/`、`.claude/`）永遠是 develop 版本，不受主目錄目前 checkout 的 branch 影響：
+
 ```bash
+# 第一次：建立指向 origin/develop 的 detached worktree（不佔用 develop branch），並放入 .env
+git fetch origin
+git worktree add --detach ~/Desktop/TodoList-pipeline origin/develop
+cp ~/Desktop/TodoList/.env ~/Desktop/TodoList-pipeline/.env
+
+# 之後更新到最新的 develop
+cd ~/Desktop/TodoList-pipeline && git fetch && git checkout --detach origin/develop
 python3 pipeline/server.py
 # 開啟 http://127.0.0.1:4000
 ```
 
+- 主目錄 `~/Desktop/TodoList` 可以自由 checkout 任何 branch（例如接手 `feature/SID-x`）。
+- 修改流程檔請在**主目錄的 develop** 上 commit 並 push，再到 `TodoList-pipeline` 更新（上面的指令）；agent 的 worktree 也從 `origin/develop` 建立。
+- `pipeline/state/`（tickets、log、封存）與 `.env` 都在這個 worktree，已 git-ignore。
+
 - 貼 Jira 連結（或 key）→ 加入。狀態在 `active_states` 內就會派發。
 - **即時 Log**：agent 的文字、工具呼叫與結果。
-- **Review**：spec 渲染後每個標題旁有「💬 留言」，加上整體意見 → Approve / Request changes / Reject。草稿存在瀏覽器，送出前不會遺失。
+- **Review**：spec 渲染後每個標題旁有「💬 留言」，加上整體意見 → Approve / Request changes / Reject。草稿存在瀏覽器，送出前不會遺失。頁面會列出 spec 中尚未在留言回覆的 `OQ-xx`；回覆時在留言寫上 OQ 編號即可，沒回覆的 OQ 在 Approve 時會提醒將採用預設方案。
 - **Git**：worktree 的 branch、commits、diff stat。**Prompt**：下次派發的完整 prompt。
 - 自動輪詢：Jira 狀態變更（例如 RD 把 ticket 移到 `Code Review`、`Rework`）時自動重新派發。
 

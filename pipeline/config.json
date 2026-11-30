@@ -30,7 +30,8 @@
     "remote": "origin"
   },
   "workspace": {
-    "root": "~/code/ai-demo-workspaces"
+    "root": "~/code/ai-demo-workspaces",
+    "reclaim_on_handoff": true
   },
   "hooks": {
     "after_create": "git -C \"$REPO_ROOT\" fetch \"$REMOTE\" --quiet || true\ngit -C \"$REPO_ROOT\" worktree add --detach \"$WORKSPACE\" \"$REMOTE/$BASE_BRANCH\" 2>/dev/null || git -C \"$REPO_ROOT\" worktree add --detach \"$WORKSPACE\" \"$BASE_BRANCH\"",

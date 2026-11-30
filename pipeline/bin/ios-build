@@ -3,23 +3,34 @@
 # expansions ($VAR, $(...)) that unattended Claude Code sessions cannot approve.
 #
 # Usage (run from the repo or worktree root):
-#   ios-build sim                 print the chosen iPhone simulator UDID
-#   ios-build build               xcodebuild build
-#   ios-build test                xcodebuild test (fails clearly when there is no test target)
-#   ios-build run                 build products -> boot simulator, install, launch
-#   ios-build screenshot <path>   run, wait 3s, save a simulator screenshot to <path>
-set -euo pipefail
+#   ios-build sim                              print the chosen iPhone simulator UDID
+#   ios-build build                            build; prints only errors/warnings + result
+#   ios-build test                             run unit tests; prints pass/fail counts and each failure
+#   ios-build run [-- <launch args>]           install and launch the built app
+#   ios-build screenshot <path.png> [-- <launch args>]
+#                                              run, wait 3s, save a screenshot (long edge 1200px)
+#   ios-build help                             show this help
+#
+# Launch args are passed to the app process, e.g.
+#   ios-build screenshot RefDoc_Temp/SID-1/validation/AC-01.png -- -UI_SCENARIO content
+# Full logs: .build/last-build.log, .build/last-test.log; test results: .build/TestResults.xcresult
+set -uo pipefail
 
 PROJECT="TodoList/TodoList.xcodeproj"
 SCHEME="TodoList"
 DERIVED=".build/DerivedData"
+RESULTS=".build/TestResults.xcresult"
+NOISE='appintentsmetadataprocessor|IDETestOperationsObserverDebug|unable to find utility "simctl"|IDERunDestination|^\s*$'
 
-cd "$(git rev-parse --show-toplevel)"
+cd "$(git rev-parse --show-toplevel)" || exit 1
+mkdir -p .build
 
 if [ -z "${DEVELOPER_DIR:-}" ] && xcode-select -p | grep -q CommandLineTools; then
   XCODE_APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -v Xcodes.app | head -1)
   [ -n "$XCODE_APP" ] && export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
 fi
+
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 sim_id() {
   xcrun simctl list devices available -j | python3 -c "
@@ -34,38 +45,74 @@ sys.exit('no available iPhone simulator')
 "
 }
 
-xcb() {
-  xcodebuild "$1" -project "$PROJECT" -scheme "$SCHEME" \
-    -destination "id=$(sim_id)" -derivedDataPath "$DERIVED" -quiet 2>&1 | tail -40
+do_build() {
+  xcodebuild build -project "$PROJECT" -scheme "$SCHEME" -destination "id=$(sim_id)" \
+    -derivedDataPath "$DERIVED" > .build/last-build.log 2>&1
+  local code=$?
+  grep -E "error:|warning:" .build/last-build.log | grep -vE "$NOISE" | sort -u | head -60
+  if [ $code -eq 0 ]; then echo "BUILD SUCCEEDED"; else echo "BUILD FAILED (exit $code) — full log: .build/last-build.log"; fi
+  return $code
+}
+
+do_test() {
+  if ! xcodebuild -list -project "$PROJECT" 2>/dev/null | grep -qi "tests"; then
+    echo "N/A — no test target in $PROJECT"; return 2
+  fi
+  rm -rf "$RESULTS"
+  xcodebuild test -project "$PROJECT" -scheme "$SCHEME" -destination "id=$(sim_id)" \
+    -derivedDataPath "$DERIVED" -resultBundlePath "$RESULTS" > .build/last-test.log 2>&1
+  local code=$?
+  grep -E "error:" .build/last-test.log | grep -vE "$NOISE" | sort -u | head -40
+  if [ -d "$RESULTS" ]; then
+    xcrun xcresulttool get test-results summary --path "$RESULTS" --compact 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f\"TESTS {d.get('result','?').upper()}: passed {d.get('passedTests',0)}, failed {d.get('failedTests',0)}, skipped {d.get('skippedTests',0)}\")
+for f in d.get('testFailures', []):
+    text = (f.get('failureText') or '').strip().replace(chr(10), ' ')[:300]
+    print(f\"  FAIL {f.get('testIdentifierString') or f.get('testName')}: {text}\")
+" || echo "(could not parse $RESULTS)"
+    echo "details: xcrun xcresulttool get test-results tests --path $RESULTS --compact"
+  else
+    echo "TESTS DID NOT RUN (exit $code) — full log: .build/last-test.log"
+  fi
+  return $code
 }
 
 run_app() {
   local sim app bundle
-  sim=$(sim_id)
+  sim=$(sim_id) || exit 1
   app=$(find "$DERIVED" -name "$SCHEME.app" -path "*iphonesimulator*" | head -1)
   [ -n "$app" ] || { echo "app not built yet; run: ios-build build" >&2; exit 1; }
   bundle=$(defaults read "$PWD/$app/Info" CFBundleIdentifier)
   xcrun simctl boot "$sim" 2>/dev/null || true
-  xcrun simctl install "$sim" "$app"
-  xcrun simctl terminate "$sim" "$bundle" 2>/dev/null || true
-  xcrun simctl launch "$sim" "$bundle"
+  xcrun simctl install "$sim" "$app" || exit 1
+  xcrun simctl launch --terminate-running-process "$sim" "$bundle" "$@"
 }
 
-case "${1:-}" in
+# Split "<args> -- <launch args>"
+launch_args=()
+cmd="${1:-help}"; shift || true
+pos=()
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--" ]; then shift; launch_args=("$@"); break; fi
+  pos+=("$1"); shift
+done
+
+case "$cmd" in
   sim) sim_id ;;
-  build) xcb build && echo "BUILD SUCCEEDED" ;;
-  test)
-    if ! xcodebuild -list -project "$PROJECT" 2>/dev/null | grep -qi "tests"; then
-      echo "N/A — no test target in $PROJECT"; exit 2
-    fi
-    xcb test && echo "TESTS SUCCEEDED" ;;
-  run) run_app ;;
+  build) do_build ;;
+  test) do_test ;;
+  run) run_app ${launch_args[@]+"${launch_args[@]}"} ;;
   screenshot)
-    out="${2:?usage: ios-build screenshot <path.png>}"
+    out="${pos[0]:-}"
+    [ -n "$out" ] || { echo "usage: ios-build screenshot <path.png> [-- <launch args>]" >&2; exit 1; }
     mkdir -p "$(dirname "$out")"
-    run_app
+    run_app ${launch_args[@]+"${launch_args[@]}"} || exit 1
     sleep 3
-    xcrun simctl io "$(sim_id)" screenshot "$out"
-    echo "saved $out" ;;
-  *) sed -n '2,11p' "$0"; exit 1 ;;
+    xcrun simctl io "$(sim_id)" screenshot "$out" >/dev/null 2>&1 || { echo "screenshot failed" >&2; exit 1; }
+    sips -Z 1200 "$out" >/dev/null 2>&1 || true
+    echo "saved $out ($(( $(stat -f %z "$out") / 1024 )) KB)" ;;
+  help|-h|--help) usage ;;
+  *) usage; exit 1 ;;
 esac

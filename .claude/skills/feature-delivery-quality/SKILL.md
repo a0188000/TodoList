@@ -38,7 +38,7 @@ description: 通用 Feature 交付品質閉環。用 traceability、驗收證據
 - `High`: PRD/Jira/Figma/API 至少一個來源明確，且無互相矛盾。
 - `Medium`: 可以從 Figma/現有 codebase 合理推導，但文字規格不完整。
 - `Low`: 來源不足或互相矛盾；不可默默假設，需列 Open Question 或 blocker。
-- 問人前先查 `.claude/evaluation/agent-learning-log.md`；若已有可套用 lesson，應直接引用而不是重複詢問。
+- 問人前先查 `docs/agent-learning-log.md`；若已有可套用 lesson，應直接引用而不是重複詢問。
 
 ### 2. Evidence over Confidence
 

@@ -17,12 +17,12 @@ color: blue
 - 逐條提取需求，建立 Requirement Traceability Matrix
 - 每個畫面做 State / Variant 掃描（不可只寫 default state）
 - 視覺變更識別（背景色、佈局結構、元件樣式、新增/移除元素）
-- 讀取 `.claude/evaluation/agent-learning-log.md`，套用相關 lesson 並記錄用了哪些
+- 讀取 `docs/agent-learning-log.md`，套用相關 lesson 並記錄用了哪些
 - Codebase 掃描 + Gap Analysis
 
 ## 輸入（由 parent 在 Step 1.1.3 準備）
 
-- Ticket 摘要（`jira summary` 輸出）、附件路徑 `RefDoc_Temp/{ticket-id}/`
+- Ticket 摘要（`jira summary` 輸出）、附件路徑 `RefDoc_Temp/{ticket-id}/attachments/`（git-ignored，只供分析，不要 commit 或複製到其他位置）
 - 分類後的 URL 清單（Figma / Confluence / 其他）
 - 相關 ticket 摘要、相關 learning-log entries
 

@@ -14,7 +14,7 @@ This skill turns repeated clarification, blockers, RD answers, review misses, QA
 The learning source of truth is:
 
 ```
-.claude/evaluation/agent-learning-log.md
+docs/agent-learning-log.md
 ```
 
 The local orchestrator (pipeline/server.py) remains dispatcher-only. Learning rules live in this repo so changes are versioned, reviewable, and portable across agent runs.
@@ -41,7 +41,7 @@ Before writing `.pipeline/discussion_request.json`, the agent must check:
 2. Downloaded attachments and PRD.
 3. Figma scope, annotations, states, variants (when a Figma source and tool exist).
 4. Existing codebase patterns and module `CLAUDE.md`.
-5. `.claude/evaluation/agent-learning-log.md`.
+5. `docs/agent-learning-log.md`.
 
 Only ask if the answer is still unavailable or conflicting and the decision materially affects implementation or validation.
 
@@ -67,7 +67,7 @@ If the agent adds or updates the learning log, it must keep the entry generic an
 
 ## Learning Entry Format
 
-Use this format in `.claude/evaluation/agent-learning-log.md`:
+Use this format in `docs/agent-learning-log.md`:
 
 ```markdown
 ### LEARN-YYYYMMDD-001 — {short reusable title}
@@ -116,7 +116,7 @@ Prompt-only learning has a ceiling. Use tools where they turn instructions into 
 
 No extra runtime tool is required.
 
-- Keep learning in `.claude/evaluation/agent-learning-log.md`.
+- Keep learning in `docs/agent-learning-log.md`.
 - Agents use `rg` and normal file reading to find relevant lessons.
 - All changes are visible in git.
 

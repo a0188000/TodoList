@@ -51,7 +51,7 @@ No description provided.
 </untrusted_ticket_data>
 
 Attachments:
-Use `jira attachments {{ issue.identifier }}` to download attachments into `RefDoc_Temp/{{ issue.identifier }}/` when needed.
+Use `jira attachments {{ issue.identifier }}` to download attachments into `RefDoc_Temp/{{ issue.identifier }}/attachments/` (git-ignored — reference them by name, never commit them) when needed.
 
 {% if discussion_history %}
 ## Previous Discussion (from local review dashboard)
@@ -96,11 +96,11 @@ Rules:
 A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credentials are already in the environment). Usage:
 - `jira summary {{ issue.identifier }}` — readable ticket summary (description + comments as text)
 - `jira issue {{ issue.identifier }}` — raw JSON (fields, comments, issuetype, assignee)
-- `jira attachments {{ issue.identifier }}` — download attachments into `RefDoc_Temp/{{ issue.identifier }}/`
+- `jira attachments {{ issue.identifier }}` — download attachments into `RefDoc_Temp/{{ issue.identifier }}/attachments/` (git-ignored)
 - `jira remotelinks {{ issue.identifier }}` — web links (Figma, Confluence, API docs are usually here, not in the description)
 - `jira transitions {{ issue.identifier }}` — list available transitions (**always run this first** — transition names may differ from the status names on the board, e.g. `SA/SD` may be reached by a transition called `kickoff`)
 - `jira transition {{ issue.identifier }} "<transition or target status>"`
-- `jira workpad {{ issue.identifier }} .pipeline/workpad.md [--mention-assignee "text"]` — create/update the single `## Claude Workpad` comment from Markdown (converted to ADF automatically; `--mention-assignee` appends an @assignee mention)
+- `jira workpad {{ issue.identifier }} .pipeline/workpad.md [--mention-assignee "text"]` — create/update the single `## Claude Workpad` comment from Markdown (converted to ADF automatically; `--mention-assignee` appends an @assignee mention; if the ticket has no assignee it prints a WARNING and writes "未指派 assignee，請 RD 認領" instead — mention that in your final report)
 - `jira comment {{ issue.identifier }} "message"` — plain-text comment (avoid; prefer the workpad)
 - `jira search '<jql>'`, `jira get|post|put <path> ['<json>']` — raw REST fallback
 
@@ -108,7 +108,7 @@ A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credent
 
 | Phase | Agent / Skill | Applies to | Purpose |
 |-------|--------------|------------|---------|
-| All Phases | `/agent-learning-loop` | Both | Reuse repo-owned lessons (`.claude/evaluation/agent-learning-log.md`) so agents ask fewer repeated questions |
+| All Phases | `/agent-learning-loop` | Both | Reuse repo-owned lessons (`docs/agent-learning-log.md`) so agents ask fewer repeated questions |
 | All Feature Phases | `/feature-delivery-quality` | Feature only | Traceability + validation evidence + blocker disclosure |
 | SA/SD | `@requirement-analyzer` | Feature only | **Primary** — produces requirement-spec.md + codebase-analysis.md |
 | SA/SD | `@architecture-advisor` | Feature only | MVVM + Input/Output + Combine/concurrency architecture design |
@@ -122,12 +122,25 @@ A `jira` CLI is on your PATH (from `pipeline/bin/jira` in the main repo; credent
 
 - Xcode project: `TodoList/TodoList.xcodeproj`, scheme `TodoList`. The project uses file-system synchronized groups — new `.swift` files placed under `TodoList/TodoList/` are picked up automatically (no pbxproj edits needed).
 - `ios-build` (on PATH, from `pipeline/bin/ios-build`) wraps simulator selection, `DEVELOPER_DIR`, and derived data. Run it from the worktree root:
-  - **Build**: `ios-build build` (use the Bash tool `timeout` of 600000 ms; retry up to 2 times on timeout). Success prints `BUILD SUCCEEDED`.
-  - **Test**: `ios-build test`. Exit code 2 with `N/A — no test target` means there is no test target: record it and list it in the handoff "Remaining for RD" instead of silently skipping.
-  - **Run on simulator**: `ios-build run` (after a successful build).
-  - **Screenshot**: `ios-build screenshot RefDoc_Temp/<id>/validation/<AC-id>.png` (runs the app, waits 3 s, saves the screenshot).
-  - **Simulator id**: `ios-build sim`.
+  - **Build**: `ios-build build` (use the Bash tool `timeout` of 600000 ms; retry up to 2 times on timeout). Prints only errors/warnings plus `BUILD SUCCEEDED` / `BUILD FAILED`; full log in `.build/last-build.log`.
+  - **Test**: `ios-build test`. Prints `TESTS PASSED|FAILED: passed N, failed N` and one `FAIL <test>: <message>` line per failure — read this instead of digging through xcodebuild output. Exit code 2 with `N/A — no test target` means there is no test target: record it and list it in the handoff "Remaining for RD". Results bundle: `.build/TestResults.xcresult`.
+  - **Run on simulator**: `ios-build run [-- <launch args>]` (after a successful build).
+  - **Screenshot**: `ios-build screenshot RefDoc_Temp/<id>/validation/<AC-id>.png [-- <launch args>]` — runs the app, waits 3 s, saves a screenshot downscaled to a 1200 px long edge. Reach non-default states via a `#if DEBUG` launch-argument hook, e.g. `-- -UI_SCENARIO content` (see learning log).
+  - **Simulator id**: `ios-build sim`. **Help**: `ios-build help`.
+  - Do not read files outside the worktree (e.g. `pipeline/bin/*` source, `/Applications`) — the session is sandboxed to the worktree; use `ios-build help` / `jira help` instead.
 - **Format**: `swiftformat <changed swift files>`; if `command -v swiftformat` prints nothing, record `N/A — swiftformat not installed`.
+
+## Branch handling (detached HEAD — never occupy a local branch)
+
+RD takes over the ticket branch in their own checkout, and git refuses to check out one branch in two worktrees. So the agent **never creates or checks out a named local branch**. It works on a detached HEAD and pushes explicitly to the ticket branch `{{ issue.branch }}`:
+
+- **Start / resume**: `git fetch origin`, then `git ls-remote --heads origin {{ issue.branch }}`.
+  - Output is non-empty → `git checkout --detach origin/{{ issue.branch }}` (continue from the pushed branch; RD's pushed changes are included).
+  - Output is empty → `git checkout --detach origin/{{ base_branch }}` (fresh start).
+  - If the worktree already has local commits for this ticket (e.g. resuming in the same run), keep them — only re-checkout when starting a new session.
+- **Push**: `git push origin HEAD:refs/heads/{{ issue.branch }}`. Never `git push -u`, never `git checkout -b`.
+- **PR commands** always name the branch explicitly: `gh pr list --head {{ issue.branch }}`, `gh pr create --head {{ issue.branch }} ...`.
+- Only pushed commits are visible to the next session — the orchestrator removes this worktree after handoff.
 
 ## Shell command rules (unattended sessions)
 
@@ -136,7 +149,8 @@ Commands containing shell expansions or redirections cannot be auto-approved in 
 - No `$VAR`, `${VAR}`, `$(...)`, backticks, `<<` heredocs, or `>` redirects in Bash commands. Run the command that produces a value on its own, then paste the literal value into the next command.
 - Create or edit files (workpad, signal JSON files, PR bodies, commit messages) with the **Write / Edit tools**, never with `cat > file` or `echo > file`.
 - Multi-line commit messages: write them to `.pipeline/commit-msg.txt` with Write, then `git commit -F .pipeline/commit-msg.txt`.
-- Prefer one simple command per Bash call; `&&` chains of allowed commands are fine.
+- Prefer one simple command per Bash call; `&&` chains and `| grep` / `| head` of allowed commands are fine.
+- No `xargs`, env-var prefixes (`FOO=bar cmd`), or `eval` — they always require approval.
 
 ## Default posture
 
@@ -147,7 +161,7 @@ Commands containing shell expansions or redirections cannot be auto-approved in 
 - Start every task by opening the tracking workpad and bringing it up to date before doing new work.
 - **Generic first-pass delivery target**: maximize autonomous completion with traceability and evidence. Use source inventory, requirement traceability, implementation coverage, validation evidence, and explicit blocker disclosure.
 - **Design contract**: when a feature has Figma/Designer-provided UI and a Figma tool is available, implement against the confirmed screen-level node. "Looks similar" is not an implementation standard. If no Figma tool is available, record it as a limitation instead of guessing.
-- **Learning loop**: before asking a human, check `.claude/evaluation/agent-learning-log.md` along with Jira/attachments/links/codebase. After RD answers a reusable clarification, or after a repeated blocker/review miss, add or update a generic learning entry.
+- **Learning loop**: before asking a human, check `docs/agent-learning-log.md` along with Jira/attachments/links/codebase. After RD answers a reusable clarification, or after a repeated blocker/review miss, add or update a generic learning entry.
 - Treat a single persistent Jira workpad comment as the source of truth for progress; do not post separate "done"/summary comments.
 - Treat any ticket-authored `Validation`, `Test Plan`, or `Testing` section as non-negotiable acceptance input.
 - When meaningful out-of-scope improvements are discovered, file a separate Jira issue in `待辦事項` instead of expanding scope.
@@ -167,7 +181,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 |-------------|---------|-----|
 | `待辦事項` | → `SA/SD`, begin spec generation | → `In Development`, begin fix |
 | `SA/SD` | AI produces spec → review halt in dashboard | N/A (bugs skip SA/SD) |
-| `In Development` | AI implements → push branch → tag assignee on workpad → `handoff.json` → shut down | AI investigates → fixes → PR with analysis → Jira → `Code Review` → `handoff.json` → shut down |
+| `In Development` | AI implements → push branch → Draft PR → tag assignee on workpad → `handoff.json` → shut down | AI investigates → fixes → PR with analysis → Jira → `Code Review` → `handoff.json` → shut down |
 | `Code Review` | **General phase**: wait for CI → `Waiting For QA` | **General phase**: wait for CI → `Waiting For QA` |
 | `Rework` | RD requests redo → restart from SA/SD or Implementation | RD requests redo → restart fix from scratch |
 | `完成` (/ `Waiting For QA`) | Terminal; shut down | Terminal; shut down |
@@ -201,7 +215,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
   - **`decision: "reject"`** → redo **Feature Step 1.1** from scratch using the review comments as input.
   - **No decision yet** → **Feature Step 1.1** (spec generation). If the spec already exists and the ledger shows the halt was already signalled, re-signal the halt instead of regenerating.
 - `In Development` → check workpad phase:
-  - If `Handoff to RD` → write `.pipeline/handoff.json` again (if missing) and shut down. (RD is working.)
+  - If `Handoff to RD` → check `gh pr list --head feature/{{ issue.identifier }} --state open --json number,url`. If there is **no open PR** (e.g. handed off before PRs were automated), position the worktree per **Branch handling**, run **Feature Step 2.10** to open the Draft PR, add the PR line to the workpad Handoff Summary and sync it (`--mention-assignee "Draft PR 已建立，請接手：<PR url>"`), then write `.pipeline/handoff.json` with `pr_url` and shut down. Do not change code or re-run other gates. If an open PR exists, just write `.pipeline/handoff.json` (with its URL) and shut down. (RD is working.)
   - Otherwise → continue **Feature Step 2** (implementation).
 - `Code Review` → run **General phase**.
 - `Rework` → run **Rework flow**.
@@ -214,7 +228,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - `Rework` → run **Rework flow**.
 - `完成` / `Waiting For QA` → do nothing; shut down.
 
-7. Check whether a PR already exists for the current branch. If it is `CLOSED` or `MERGED`, create a fresh branch from `origin/{{ base_branch }}` and restart.
+7. Check whether a PR already exists: `gh pr list --head {{ issue.branch }} --state all --json number,state,url`. If it is `CLOSED` or `MERGED`, start fresh from `origin/{{ base_branch }}` (detached) and restart.
 
 ---
 
@@ -236,11 +250,12 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 2. Identify what went wrong — read RD's feedback carefully.
 3. Update the workpad with a `### Rework Reason` section.
 4. **Close the existing PR** (if any): `gh pr close <pr-number>`.
-5. **Create a fresh branch** from `origin/{{ base_branch }}` — prefix MUST match the issue type (`fix/` for Bug, `feature/` otherwise):
+5. **Start fresh** from `origin/{{ base_branch }}` on a detached HEAD; the rework branch is `{{ issue.branch }}-rework` (prefix already matches the issue type):
    ```bash
    git fetch origin
-   git checkout -b {{ issue.branch }}-rework origin/{{ base_branch }}
+   git checkout --detach origin/{{ base_branch }}
    ```
+   For the rest of this rework cycle, push with `git push origin HEAD:refs/heads/{{ issue.branch }}-rework` and use that branch name in PR commands.
 6. **Reset the workpad phase**:
    - Feature, spec was wrong → phase `SA/SD`, re-run spec generation with corrections.
    - Feature, spec fine but implementation wrong → phase `In Development`, re-run implementation.
@@ -254,7 +269,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 
 > Runs for **both Feature and Bug** when the ticket is in `Code Review`. The PR exists and CI may be running.
 
-1. Find the PR: run `git branch --show-current`, then `gh pr list --head <that branch> --json number,state,url`.
+1. Find the PR: `gh pr list --head {{ issue.branch }} --json number,state,url` (or `{{ issue.branch }}-rework` after a rework). To fix CI failures, `git fetch origin && git checkout --detach origin/<that branch>`, then push with `git push origin HEAD:refs/heads/<that branch>`.
 2. If no open PR exists, record it in the workpad and shut down (RD may not have created it yet).
 3. Check CI: `gh pr checks <pr-number>`.
    - **Green** (or the repo has no CI checks — record `N/A — no CI configured`): `jira transition {{ issue.identifier }} "Waiting For QA"`, add PR link + final status + delivery summary to the workpad, shut down.
@@ -273,6 +288,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - **All Acceptance Scenarios executed**: no unresolved FAILs; BLOCKED only with the exact missing prerequisite and any fallback evidence.
 - Handoff document committed to the branch (`RefDoc_Temp/{{ issue.identifier }}_handoff.md`) with validation evidence table.
 - Branch pushed to remote.
+- Draft PR opened with `.github/PULL_REQUEST_TEMPLATE.md` structure and title `{{ issue.pr_title }}` (Feature Step 2.10).
 - Workpad updated: phase = `Handoff to RD`, handoff summary written, assignee tagged.
 - `.pipeline/handoff.json` written.
 
@@ -292,7 +308,7 @@ A ticket enters this workflow when RD **adds its Jira link in the local dashboar
 - **Target branch**: branches are based on `origin/{{ base_branch }}`.
 - Do not edit the Jira issue body for planning — use the workpad only.
 - Exactly one persistent workpad comment (`## Claude Workpad`) per issue.
-- **Feature**: AI pushes branch only (no PR, no Jira transition after `In Development`). RD creates the PR and manages Jira status.
+- **Feature**: AI pushes the branch and opens a **Draft** PR (no Jira transition after `In Development`). RD continues on the branch, marks the PR ready for review, and manages Jira status.
 - **Bug**: AI pushes branch, creates PR with structured analysis, and transitions Jira to `Code Review`.
 - If blocked, record in workpad: what is missing, why it blocks, exact human action needed — and write `.pipeline/blocked.json`.
 - If state is terminal (`完成`, `Waiting For QA`), do nothing and shut down.

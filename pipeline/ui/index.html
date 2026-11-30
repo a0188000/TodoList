@@ -132,7 +132,7 @@ const STATE_LABEL = { queued: "排隊中", running: "執行中", awaiting_review
 const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
 let state = { tickets: [] }, selected = store.get("selected", null), tab = "log";
-let logRun = null, logOffset = 0, logTimer = null, followLatest = true, reviewDraft = {}, reviewRenderedFor = null;
+let logRun = null, logOffset = 0, logTimer = null, followLatest = true, reviewDraft = {}, reviewRenderedFor = null, specOQs = [];
 
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600); }
 
@@ -188,6 +188,7 @@ function renderDetail(force) {
         <button class="btn primary" data-act="start" ${running || t.local_state === "awaiting_review" ? "disabled" : ""}>${t.runs?.length ? "繼續 / 重新派發" : "開始"}</button>
         <button class="btn bad" data-act="stop" ${running ? "" : "disabled"}>停止</button>
         <button class="btn" data-act="refresh">同步 Jira</button>
+        <button class="btn" data-act="reclaim" ${running || !t.workspace ? "disabled" : ""} title="確認已 push 後刪除 worktree，讓主目錄可 checkout 此 branch">收回 worktree</button>
         <button class="btn" data-act="delete" ${running ? "disabled" : ""}>移除</button>
       </div>
     </div>`;
@@ -228,7 +229,7 @@ async function act(a) {
       await api(`/api/tickets/${t.key}/${a}`, {});
       if (a === "start") { tab = "log"; logRun = null; followLatest = true; logOffset = 0; }
     }
-    toast({ start: "已排入派發佇列", stop: "已送出停止", refresh: "已同步 Jira", delete: "已移除" }[a]);
+    toast({ start: "已排入派發佇列", stop: "已送出停止", refresh: "已同步 Jira", delete: "已移除", reclaim: "worktree 已收回" }[a]);
   } catch (e) { toast(e.message); }
   await refresh(); renderDetail(true);
 }
@@ -287,8 +288,9 @@ async function paneReview(t) {
   const rv = t.review, docs = [rv.spec_path, ...(rv.extra_paths || [])].filter(Boolean);
   const draftKey = reviewKey(t);
   reviewDraft = JSON.parse(store.get("draft:" + draftKey, "{}") || "{}");
+  specOQs = [];
   pane.innerHTML = `
-    <div class="review-q"><strong>${esc(rv.type)}</strong>　${esc(rv.question)}</div>
+    <div class="review-q"><strong>${esc(rv.type)}</strong>　${esc(rv.question)}<div id="oqinfo" class="muted"></div></div>
     <div class="doc-tabs">${docs.map((d, i) => `<button class="btn small ${i === 0 ? "primary" : ""}" data-doc="${esc(d)}">${esc(d.split("/").pop())}</button>`).join("")}</div>
     <div class="doc" id="doc"><div class="empty">載入中…</div></div>
     <div class="overview"><label class="muted">整體意見（Overview）</label><textarea id="overview" placeholder="整體回饋、Open Questions 的回答…"></textarea></div>
@@ -315,9 +317,18 @@ function saveDraft(id, heading, text) {
   const t = cur(); store.set("draft:" + reviewKey(t), JSON.stringify(reviewDraft));
   updateCount();
 }
+function unansweredOQs() {
+  const text = Object.values(reviewDraft).map(c => c.text).join("\n");
+  return specOQs.filter(id => !text.includes(id));
+}
 function updateCount() {
   const n = Object.keys(reviewDraft).filter(k => k !== "_overview").length;
   const c = $("#ccount"); if (c) c.textContent = n ? `${n} 則段落留言` : "";
+  const o = $("#oqinfo");
+  if (o) {
+    const open = unansweredOQs();
+    o.textContent = specOQs.length ? `Open Questions：${specOQs.length} 個，尚未在留言中回覆 ${open.length} 個${open.length ? "（" + open.join("、") + "）" : ""}。回覆時在留言中寫上 OQ 編號即可。` : "";
+  }
 }
 
 async function loadDoc(t, path) {
@@ -326,6 +337,7 @@ async function loadDoc(t, path) {
   const r = await fetch(`/api/tickets/${t.key}/file?path=${encodeURIComponent(path)}`);
   if (!r.ok) { doc.innerHTML = `<div class="empty">讀不到 ${esc(path)}</div>`; return; }
   const md = await r.text();
+  if (path === t.review?.spec_path) { specOQs = [...new Set(md.match(/OQ-\d+/g) || [])].sort(); updateCount(); }
   doc.innerHTML = window.marked && window.DOMPurify ? DOMPurify.sanitize(marked.parse(md)) : `<pre class="mono">${esc(md)}</pre>`;
   const base = dirOf(path), prefix = slug(path.split("/").pop().replace(/\.md$/, ""));
   doc.querySelectorAll("img").forEach(img => {
@@ -357,7 +369,9 @@ async function submitReview(t, decision) {
   const overview = reviewDraft._overview?.text || "";
   if (decision !== "approve" && !comments.length && !overview.trim()) { toast("Request changes / Reject 請至少留一則意見"); return; }
   const label = { approve: "Approve", request_changes: "Request changes", reject: "Reject" }[decision];
-  if (!confirm(`送出 ${label}？（${comments.length} 則段落留言）agent 會立即被重新派發。`)) return;
+  const open = decision === "approve" ? unansweredOQs() : [];
+  const oqWarn = open.length ? `\n\n⚠️ 還有 ${open.length} 個 Open Question 沒有回覆（${open.join("、")}），將採用 agent 在 spec 中的預設方案。` : "";
+  if (!confirm(`送出 ${label}？（${comments.length} 則段落留言）agent 會立即被重新派發。${oqWarn}`)) return;
   try {
     await api(`/api/tickets/${t.key}/review`, { decision, overview, comments, reviewer: $("#reviewer").value || "RD" });
     store.set("draft:" + reviewKey(t), "{}");
@@ -383,7 +397,11 @@ async function paneGit(t) {
   $("#pane").innerHTML = `<div class="empty">載入中…</div>`;
   try {
     const g = await api(`/api/tickets/${t.key}/git`);
-    if (!g.branch && !g.head) { $("#pane").innerHTML = `<div class="empty">尚未建立 workspace</div>`; return; }
+    if (!g.branch && !g.head) {
+      const r = t.reclaimed;
+      $("#pane").innerHTML = r ? `<div class="empty">worktree 已於 ${esc(r.at)} 收回（HEAD <span class="mono">${esc(r.head.slice(0, 8))}</span>）。<br>在主目錄執行 <span class="mono">git fetch && git checkout ${esc((t.issue?.issue_type || "").toLowerCase() === "bug" ? "fix" : "feature")}/${esc(t.key)}</span> 接手；.pipeline 封存於 <span class="mono">${esc(r.archive)}</span></div>` : `<div class="empty">尚未建立 workspace</div>`;
+      return;
+    }
     $("#pane").innerHTML = `<p><span class="muted">Workspace</span> <span class="mono">${esc(t.workspace)}</span></p>
       <p><span class="muted">Branch</span> <span class="mono">${esc(g.branch || "(detached)")}</span>　<span class="muted">HEAD</span> <span class="mono">${esc(g.head)}</span></p>
       <h4>Commits</h4><pre class="log" style="height:auto;max-height:30vh">${esc(g.log || "—")}</pre>
